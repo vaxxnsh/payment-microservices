@@ -2,16 +2,21 @@ SERVICE ?= wallet
 DB_URL  ?= postgres://payments:payments@localhost:5432/$(SERVICE)?sslmode=disable
 MIGRATE := migrate -path db/$(SERVICE)/migrations -database "$(DB_URL)"
 
-.PHONY: help migrate-up migrate-down migrate-version migrate-new
+.PHONY: help migrate-up migrate-down migrate-version migrate-new generate test run-wallet run-auth keys
 
 help:
 	@echo "Available targets:"
-	@echo "  migrate-up       Apply migrations"
-	@echo "  migrate-down     Roll back one migration"
-	@echo "  migrate-version  Show migration version"
-	@echo "  migrate-new      Create a new migration (name=...)"
-	@echo "  generate         Regenerate Go code with sqlc"
-	@echo "  test             Run all Go tests"
+	@echo "  migrate-up       Apply migrations (SERVICE=wallet)"
+	@echo "  migrate-down     Roll back one migration (SERVICE=wallet)"
+	@echo "  migrate-version  Show migration version (SERVICE=wallet)"
+	@echo "  migrate-new      Create a new migration (name=..., SERVICE=wallet)"
+	@echo "  generate         Regenerate Go code with sqlc and buf"
+	@echo "  test             Run Go tests (PKGS=./..., TESTFLAGS=...)"
+	@echo "  run-wallet       Build and run the wallet service"
+	@echo "  run-auth         Build and run the auth service"
+	@echo "  keys             Generate auth signing keys"
+	@echo ""
+	@echo "Variables: SERVICE, DB_URL, PKGS, TESTFLAGS, VERSION"
 
 migrate-up:
 	@$(MIGRATE) up
@@ -26,11 +31,14 @@ migrate-new:
 	@test -n "$(name)" || (echo "usage: make migrate-new name=add_something" && exit 1)
 	migrate create -ext sql -dir db/$(SERVICE)/migrations -seq $(name)
 
-.PHONY: generate test
-
 # Regenerate the Go code for every service's SQL queries.
+# Regenerate the Go code for every service's SQL queries, and for our
+# protobuf contracts, as long as they pass buf's lint rules.
 generate:
 	@sqlc generate
+	@buf lint
+	@buf generate
+
 
 # Integration tests use the local Docker Postgres. Without this URL they skip.
 WALLET_TEST_DATABASE_URL ?= postgres://payments:payments@localhost:5432/wallet?sslmode=disable
@@ -42,14 +50,13 @@ PKGS ?= ./...
 test:
 	@go test -count=1 $(TESTFLAGS) $(PKGS)
 
-.PHONY: run-wallet
-
 # Run the wallet service against the local database, stamped with a git version.
 VERSION ?= $(shell git describe --always --dirty)
 
 run-wallet:
 	@go build -ldflags "-X main.version=$(VERSION)" -o bin/wallet ./cmd/wallet
-	@WALLET_DATABASE_URL="$(DB_URL)" ./bin/wallet
+	@WALLET_DATABASE_URL="$(DB_URL)" \
+		WALLET_AUTH_PUBLIC_KEY_FILE=secrets/auth_ed25519.pub.pem ./bin/wallet
 
 run-auth:
 	@go build -ldflags "-X main.version=$(VERSION)" -o bin/auth ./cmd/auth

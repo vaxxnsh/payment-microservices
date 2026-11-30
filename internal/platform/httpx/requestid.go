@@ -31,6 +31,17 @@ func RequestID(next http.Handler) http.Handler {
 	})
 }
 
+// WithRequestID returns a copy of ctx that carries a request ID, and the ID:
+// id if it's valid, or a new one. Other transports, like gRPC, use it too, so
+// a request keeps its ID wherever it goes.
+func WithRequestID(ctx context.Context, id string) (context.Context, string) {
+	if !validRequestID(id) {
+		id = rand.Text()
+	}
+	ctx = context.WithValue(ctx, requestIDKey{}, id)
+	return logging.With(ctx, slog.String("request_id", id)), id
+}
+
 // RequestIDFrom returns the ID of the request that ctx belongs to, or "".
 func RequestIDFrom(ctx context.Context) string {
 	id, _ := ctx.Value(requestIDKey{}).(string)
