@@ -2,7 +2,7 @@ SERVICE ?= wallet
 DB_URL  ?= postgres://payments:payments@localhost:5432/$(SERVICE)?sslmode=disable
 MIGRATE := migrate -path db/$(SERVICE)/migrations -database "$(DB_URL)"
 
-.PHONY: help migrate-up migrate-down migrate-version migrate-new generate test run-wallet run-auth keys
+.PHONY: help migrate-up migrate-down migrate-version migrate-new generate test run-wallet run-auth run-gateway keys
 
 help:
 	@echo "Available targets:"
@@ -14,6 +14,7 @@ help:
 	@echo "  test             Run Go tests (PKGS=./..., TESTFLAGS=...)"
 	@echo "  run-wallet       Build and run the wallet service"
 	@echo "  run-auth         Build and run the auth service"
+	@echo "  run-gateway      Build and run the gateway service"
 	@echo "  keys             Generate auth signing keys"
 	@echo ""
 	@echo "Variables: SERVICE, DB_URL, PKGS, TESTFLAGS, VERSION"
@@ -62,6 +63,11 @@ run-auth:
 	@go build -ldflags "-X main.version=$(VERSION)" -o bin/auth ./cmd/auth
 	@AUTH_DATABASE_URL="postgres://payments:payments@localhost:5432/auth?sslmode=disable" \
 		AUTH_PRIVATE_KEY_FILE=secrets/auth_ed25519.pem ./bin/auth
+
+# The public API on port 8080, in front of the other two.
+run-gateway:
+	@go build -ldflags "-X main.version=$(VERSION)" -o bin/gateway ./cmd/gateway
+	@GATEWAY_AUTH_PUBLIC_KEY_FILE=secrets/auth_ed25519.pub.pem ./bin/gateway
 
 # A new Ed25519 key pair for signing access tokens, readable only by you. The
 # auth service gets the private key, every other service the public one.
