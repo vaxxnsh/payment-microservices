@@ -174,9 +174,7 @@ func (s *Service) Refresh(ctx context.Context, token string) (Tokens, error) {
 	}
 
 	switch {
-	case old.RevokedAt.Valid || !old.ExpiresAt.After(time.Now()):
-		return Tokens{}, ErrInvalidRefreshToken
-	case old.RevokedAt.Valid:
+	case old.RotatedAt.Valid:
 		// Reuse. Revoke the family, and commit that, even though we fail.
 		n, err := q.RevokeFamily(ctx, old.FamilyID)
 		if err != nil {
@@ -187,6 +185,8 @@ func (s *Service) Refresh(ctx context.Context, token string) (Tokens, error) {
 		}
 		slog.WarnContext(ctx, "refresh token reused, family revoked", "user_id", old.UserID, "family_id",
 			old.FamilyID, "revoked", n)
+		return Tokens{}, ErrInvalidRefreshToken
+	case old.RevokedAt.Valid || !old.ExpiresAt.After(time.Now()):
 		return Tokens{}, ErrInvalidRefreshToken
 	}
 	// Rotate: retire the old token, and issue its successor in the same family.

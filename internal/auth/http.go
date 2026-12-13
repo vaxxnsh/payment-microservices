@@ -51,11 +51,11 @@ func NewHandler(svc *Service, verifier *authn.Verifier) *Handler {
 
 // Register adds the auth API's routes to mux.
 func (h *Handler) Register(mux *http.ServeMux) {
-	// mux.Handle("POST /v1/auth/register", httpx.HandlerFunc(h.registerUser))
-	// mux.Handle("POST /v1/auth/login", httpx.HandlerFunc(h.login))
-	// mux.Handle("POST /v1/auth/refresh", httpx.HandlerFunc(h.refresh))
-	// mux.Handle("POST /v1/auth/logout", httpx.HandlerFunc(h.logout))
-	// mux.Handle("GET /v1/auth/me", h.verifier.Require(httpx.HandlerFunc(h.me)))
+	mux.Handle("POST /v1/auth/register", httpx.HandlerFunc(h.registerUser))
+	mux.Handle("POST /v1/auth/login", httpx.HandlerFunc(h.login))
+	mux.Handle("POST /v1/auth/refresh", httpx.HandlerFunc(h.refresh))
+	mux.Handle("POST /v1/auth/logout", httpx.HandlerFunc(h.logout))
+	mux.Handle("GET /v1/auth/me", h.verifier.Require(httpx.HandlerFunc(h.me)))
 }
 
 func (h *Handler) registerUser(w http.ResponseWriter, r *http.Request) error {

@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nats-io/nats.go/jetstream"
 	walletv1 "github.com/vaxxnsh/payment-microservices/gen/wallet/v1"
 	"github.com/vaxxnsh/payment-microservices/internal/platform/authn"
 	"github.com/vaxxnsh/payment-microservices/internal/platform/config"
@@ -20,9 +21,12 @@ import (
 	"github.com/vaxxnsh/payment-microservices/internal/platform/httpx"
 	"github.com/vaxxnsh/payment-microservices/internal/platform/idempotency"
 	"github.com/vaxxnsh/payment-microservices/internal/platform/logging"
+	"github.com/vaxxnsh/payment-microservices/internal/platform/natsx"
+	"github.com/vaxxnsh/payment-microservices/internal/platform/outbox"
 	"github.com/vaxxnsh/payment-microservices/internal/platform/postgres"
 	"github.com/vaxxnsh/payment-microservices/internal/platform/redis"
 	"github.com/vaxxnsh/payment-microservices/internal/wallet"
+	walletevents "github.com/vaxxnsh/payment-microservices/internal/wallet/walletEvents"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
@@ -72,6 +76,24 @@ func main() {
 		logger.Warn("redis unreachable, idempotency keys use postgres only", "err", err)
 	} else {
 		logger.Info("connected to redis")
+	}
+
+	// NATS, for events. Like Postgres, and unlike Redis, it must be there when
+	// we start: the stream has to exist.
+	nc, err := natsx.Connect(cfg.NATSURL, "wallet", logger)
+	if err != nil {
+		logger.Error("connect to nats", "err", err)
+		os.Exit(1)
+	}
+	logger.Info("connected to nats", "url", nc.ConnectedUrl())
+	js, err := jetstream.New(nc)
+	if err != nil {
+		logger.Error("jetstream", "err", err)
+		os.Exit(1)
+	}
+	if err := natsx.EnsureStream(context.Background(), js, walletevents.StreamConfig(cfg.NATSReplicas)); err != nil {
+		logger.Error("create stream", "err", err)
+		os.Exit(1)
 	}
 
 	// The auth service's public key: enough to check access tokens, and
@@ -136,6 +158,12 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// The outbox relay publishes our events. It has a context of its own, so
+	// it keeps publishing while the servers drain, and stops after them.
+	relayCtx, stopRelay := context.WithCancel(context.Background())
+	var relay sync.WaitGroup
+	relay.Go(func() { outbox.NewRelay(pool, js, logger).Run(relayCtx) })
+
 	// Forget expired idempotency keys, runs once every hour.
 	go keys.Cleanup(ctx, time.Hour)
 
@@ -179,8 +207,14 @@ func main() {
 	wg.Go(func() { grpcx.Shutdown(shutdownCtx, grpcSrv) })
 	wg.Wait()
 	logger.Info("servers stopped")
+	// Then the relay. A batch it was in the middle of rolls back, and goes
+	// out on the next start: at least once.
+	stopRelay()
+	relay.Wait()
+	logger.Info("outbox relay stopped")
 
 	// Close the pool last: requests that were still finishing needed it.
+	nc.Close()
 	pool.Close()
 	rdb.Close()
 	logger.Info("database pool and redis client closed")
